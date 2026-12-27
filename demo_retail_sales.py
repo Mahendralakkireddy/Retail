@@ -1586,6 +1586,15 @@ def process_uploaded_document(uploaded_file):
     name = uploaded_file.name
     extension = name.rsplit(".", 1)[-1].lower()
 
+    if extension in TEXT_FILE_TYPES:
+        st.session_state.uploaded_excel_bytes = None
+        st.session_state.uploaded_excel_sheets = []
+        st.session_state.uploaded_excel_selected_sheet = None
+        text = uploaded_file.getvalue().decode("utf-8-sig", errors="replace").strip()
+        if not text:
+            raise ValueError("The file is empty.")
+        return "text", None, text, "Text file loaded."
+
     if extension == "csv":
         # ADDITIVE: a CSV has no worksheets, so clear any worksheet metadata
         # left by a previously uploaded Excel workbook.
@@ -3934,18 +3943,29 @@ def display_chart_tab(df: pd.DataFrame, key_prefix: str = ""):
         st.info(f"Chart could not be rendered: {e}")
 
 
-def copy_button(text: str, label: str = "⧉", tooltip: str = "Copy", width: str = "100%"):
-    """Show a button that copies text to the user's clipboard."""
+COPY_ICON = (
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<rect x="9" y="9" width="12" height="12" rx="2"/>'
+    '<path d="M5 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg>'
+)
+
+
+def copy_button(text: str, tooltip: str = "Copy", compact: bool = True):
+    """Show a copy icon that puts text on the user's clipboard."""
     # Escape "<" so that data can never close the script tag.
     payload = json.dumps(str(text)).replace("<", "\\u003c")
+    size = "width:28px;height:28px;border:0" if compact else "width:100%;height:38px;border:1px solid #d6d9df"
     st.iframe(
         f"""
         <body style="margin:0">
-        <button id="copy" title="{tooltip}" style="width:{width};height:38px;cursor:pointer;
-            background:#fff;border:1px solid #d6d9df;border-radius:8px;
-            font:18px sans-serif;color:#31333f">{label}</button>
+        <style>#copy:hover {{ background:#eef0f4 !important; }}</style>
+        <button id="copy" title="{tooltip}" style="{size};cursor:pointer;padding:0;
+            background:transparent;border-radius:6px;color:#6b7280;
+            display:flex;align-items:center;justify-content:center">{COPY_ICON}</button>
         <script>
         const button = document.getElementById("copy");
+        const icon = button.innerHTML;
         const text = {payload};
         function fallback() {{
             const box = document.createElement("textarea");
@@ -3957,8 +3977,8 @@ def copy_button(text: str, label: str = "⧉", tooltip: str = "Copy", width: str
             return ok;
         }}
         function done(ok) {{
-            button.textContent = ok ? "✅" : "❌";
-            setTimeout(() => button.textContent = "{label}", 1500);
+            button.textContent = ok ? "✓" : "✗";
+            setTimeout(() => button.innerHTML = icon, 1500);
         }}
         button.onclick = () => {{
             if (navigator.clipboard) {{
@@ -3970,7 +3990,8 @@ def copy_button(text: str, label: str = "⧉", tooltip: str = "Copy", width: str
         </script>
         </body>
         """,
-        height=40,
+        width=32 if compact else "stretch",
+        height=30 if compact else 40,
     )
 
 
@@ -4012,7 +4033,7 @@ def render_chatbot_dataframe(df: pd.DataFrame, key_prefix: str):
 
     with toolbar_copy:
         # Tab-separated text pastes into Excel as rows and columns.
-        copy_button(display_df.to_csv(index=False, sep="\t"), tooltip="Copy the displayed table")
+        copy_button(display_df.to_csv(index=False, sep="\t"), tooltip="Copy the displayed table", compact=False)
 
     with toolbar_download:
         st.download_button(
@@ -4103,6 +4124,57 @@ def build_chat_document(chats) -> bytes:
     buffer = io.BytesIO()
     doc.save(buffer)
     return buffer.getvalue()
+
+
+# ===================================================================
+# EDITING A QUESTION AND ATTACHING FILES FROM THE CHAT BAR
+# ===================================================================
+TEXT_FILE_TYPES = ["txt", "md", "log", "json", "sql", "py", "xml", "yaml", "yml"]
+ATTACH_FILE_TYPES = ["csv", "xlsx", "xls", "pdf", "docx"] + TEXT_FILE_TYPES
+
+
+def start_edit(chat_id: str, index: int, question: str):
+    """Put an earlier question back into the chat bar."""
+    st.session_state.editing = (chat_id, index)
+    st.session_state.chat_bar = question
+
+
+def cancel_edit():
+    st.session_state.editing = None
+    st.session_state.chat_bar = ""
+
+
+def attach_document(uploaded_file) -> dict:
+    """Read a file attached in the chat bar and return its chat message."""
+    doc_type, doc_df, doc_text, doc_message = process_uploaded_document(uploaded_file)
+    _drop_uploaded_table()
+    st.session_state.uploaded_document_name = uploaded_file.name
+    st.session_state.uploaded_document_type = doc_type
+    st.session_state.uploaded_document_df = doc_df
+    st.session_state.uploaded_document_text = doc_text
+    st.session_state.uploaded_document = uploaded_file.name
+    st.session_state.uploaded_document_table = None
+    st.session_state.uploaded_document_semantic_model = None
+    # Never answer from a file that was staged earlier.
+    st.session_state.uploaded_document_stage = None
+    st.session_state.uploaded_document_stage_file = None
+
+    if doc_type == "table":
+        prepare_uploaded_table(doc_df)
+    elif uploaded_file.name.lower().endswith((".pdf", ".docx")):
+        _upload_document_to_stage(uploaded_file)
+
+    return {
+        "role": "assistant",
+        "content": f"📄 **Document analyzed:** `{uploaded_file.name}`\n\n{doc_message}",
+        "sql": None,
+        "data": None,
+        "semantic_model": "Uploaded Document",
+        "verified_query": None,
+        "document_event": True,
+        "document_name": uploaded_file.name,
+        "document_type": doc_type,
+    }
 
 
 # ===================================================================
@@ -4380,35 +4452,20 @@ for idx, msg in enumerate(messages):
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
         if msg["role"] == "assistant" and not msg.get("document_event"):
-            copy_button(msg["content"], tooltip="Copy this answer", width="40px")
+            copy_button(msg["content"], tooltip="Copy this answer")
 
         if msg["role"] == "user":
-            question_id = f"{current_id}_{idx}"
-            if st.session_state.get("editing_question") == question_id:
-                edited = st.text_area(
-                    "Edit your question",
-                    value=msg["content"],
-                    key=f"edit_text_{question_id}",
+            with st.container(horizontal=True, gap="small"):
+                copy_button(msg["content"], tooltip="Copy this question")
+                st.button(
+                    "",
+                    icon=":material/edit:",
+                    type="tertiary",
+                    key=f"edit_{current_id}_{idx}",
+                    help="Edit this question",
+                    on_click=start_edit,
+                    args=(current_id, idx, msg["content"]),
                 )
-                ask_column, cancel_column, _ = st.columns([2, 2, 6])
-                with ask_column:
-                    if st.button("Ask again", key=f"edit_ask_{question_id}", type="primary"):
-                        if edited.strip():
-                            st.session_state.edited_prompt = edited.strip()
-                            st.session_state.editing_question = None
-                            st.rerun()
-                with cancel_column:
-                    if st.button("Cancel", key=f"edit_cancel_{question_id}"):
-                        st.session_state.editing_question = None
-                        st.rerun()
-            else:
-                copy_column, edit_column, _ = st.columns([1, 1, 8])
-                with copy_column:
-                    copy_button(msg["content"], tooltip="Copy this question", width="40px")
-                with edit_column:
-                    if st.button("✏️", key=f"edit_{question_id}", help="Edit this question"):
-                        st.session_state.editing_question = question_id
-                        st.rerun()
 
         if msg.get("document_event"):
             doc_type = msg.get("document_type")
@@ -4487,6 +4544,8 @@ for idx, msg in enumerate(messages):
 # 8A. ANSWER SOURCE (ADDED)
 # ===================================================================
 if st.session_state.uploaded_document_name:
+    if st.session_state.get("pending_answer_source"):
+        st.session_state.answer_source = st.session_state.pop("pending_answer_source")
     answer_source = st.radio(
         "Answer from:",
         ["Snowflake Data", "Uploaded Document"],
@@ -4498,11 +4557,24 @@ else:
     answer_source = "Snowflake Data"
 # 9. CHAT INPUT
 # ===================================================================
+editing = st.session_state.get("editing")
+if editing and editing[0] != current_id:
+    editing = st.session_state.editing = None
+if editing:
+    note_column, cancel_column = st.columns([8, 2])
+    note_column.info("Editing a question. Sending it replaces that question and everything after it.")
+    cancel_column.button("Cancel edit", on_click=cancel_edit, use_container_width=True)
+
 chat_value = st.chat_input(
     "Type or speak your question about retail sales...",
+    key="chat_bar",
     accept_audio=True,
+    accept_file=True,
+    file_type=ATTACH_FILE_TYPES,
 )
 user_prompt = st.session_state.pop("edited_prompt", None) or quick_prompt
+if quick_prompt:
+    st.session_state.editing = None
 if chat_value:
     user_prompt = chat_value.text.strip()
     if not user_prompt and chat_value.audio:
@@ -4513,6 +4585,31 @@ if chat_value:
                 st.warning("No speech was detected. Please record again.")
         except Exception as e:
             st.error(f"Voice input failed: {e}")
+
+    document_message = None
+    if chat_value.files:
+        try:
+            with st.spinner("Reading your file..."):
+                document_message = attach_document(chat_value.files[0])
+            st.session_state.pending_answer_source = "Uploaded Document"
+        except Exception as e:
+            st.error(f"Could not read the file: {e}")
+            user_prompt = None
+
+    replacing = editing and user_prompt
+    if replacing:
+        # Remove the old question and what followed; keep file uploads.
+        kept = [m for m in messages[editing[1]:] if m.get("document_event")]
+        del messages[editing[1]:]
+        messages.extend(kept)
+        st.session_state.editing = None
+    if document_message:
+        messages.append(document_message)
+
+    if replacing or document_message:
+        # Redraw the chat first, then answer the question.
+        st.session_state.edited_prompt = user_prompt
+        st.rerun()
 
 
 # ===================================================================
