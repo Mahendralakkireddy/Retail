@@ -8,3 +8,4 @@ pypdf
 openpyxl
 xlrd
 python-docx
+faster-whisper
