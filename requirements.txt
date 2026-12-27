@@ -1,4 +1,4 @@
-streamlit
+streamlit>=1.56
 pandas
 snowflake-connector-python[pandas]>=4.4,<5
 snowflake-snowpark-python>=1.53
@@ -9,3 +9,4 @@ openpyxl
 xlrd
 python-docx
 faster-whisper
+av>=11,<18
