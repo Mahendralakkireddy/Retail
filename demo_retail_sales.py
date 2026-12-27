@@ -1965,6 +1965,43 @@ def _focused_document_answer(question: str, document_text: str) -> str | None:
     return None
 
 
+def _is_heading(line: str) -> bool:
+    """A short line without closing punctuation reads as a section heading."""
+    return (
+        len(line) <= 90
+        and "|" not in line
+        and not line.startswith("[")
+        and not line.endswith((".", ":", ";", ",", "?", "!"))
+    )
+
+
+def _section_under_heading(lines: List[str], start: int) -> List[str]:
+    """Return the lines that belong to the heading at position start."""
+    number = re.match(r"(\d+(?:\.\d+)*)[.)]?\s", lines[start])
+    next_heading = None
+    if number:
+        # "3." ends at "4."; "3.1" ends at "3.2" or "4.".
+        parts = [int(x) for x in number.group(1).split(".")]
+        following = [
+            ".".join(map(str, parts[:i] + [parts[i] + 1])) for i in range(len(parts))
+        ]
+        next_heading = r"(?:%s)[.)]?\s" % "|".join(map(re.escape, following))
+
+    body = []
+    for line in lines[start + 1:]:
+        if line.startswith("[TABLE"):
+            break
+        if next_heading:
+            if re.match(next_heading, line) and _is_heading(line):
+                break
+        elif body and _is_heading(line) and line[:1].isupper():
+            break
+        body.append(line)
+        if len(body) == 25:
+            break
+    return body
+
+
 def _word_question_answer(question: str, document_text: str) -> str:
     """Answer PDF/DOCX questions using concise, grounded local extraction.
 
@@ -2014,6 +2051,12 @@ def _word_question_answer(question: str, document_text: str) -> str:
     scored.sort(reverse=True)
     chunk = scored[0][3]
     matched = scored[0][4]
+    # A matching heading is not an answer by itself: return its section.
+    if _is_heading(chunk):
+        body = _section_under_heading(chunks, scored[0][2])
+        if body:
+            return "\n\n".join([f"**{chunk}**"] + body)
+
     if "|" not in chunk and not chunk.startswith("["):
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", chunk) if s.strip()]
         relevant = [s for s in sentences if any(w in s.lower() for w in matched)]
@@ -3891,16 +3934,16 @@ def display_chart_tab(df: pd.DataFrame, key_prefix: str = ""):
         st.info(f"Chart could not be rendered: {e}")
 
 
-def copy_button(text: str, label: str = "📋", tooltip: str = "Copy"):
+def copy_button(text: str, label: str = "⧉", tooltip: str = "Copy", width: str = "100%"):
     """Show a button that copies text to the user's clipboard."""
     # Escape "<" so that data can never close the script tag.
     payload = json.dumps(str(text)).replace("<", "\\u003c")
     st.iframe(
         f"""
         <body style="margin:0">
-        <button id="copy" title="{tooltip}" style="width:100%;height:38px;cursor:pointer;
+        <button id="copy" title="{tooltip}" style="width:{width};height:38px;cursor:pointer;
             background:#fff;border:1px solid #d6d9df;border-radius:8px;
-            font:14px sans-serif;color:#31333f">{label}</button>
+            font:18px sans-serif;color:#31333f">{label}</button>
         <script>
         const button = document.getElementById("copy");
         const text = {payload};
@@ -4336,10 +4379,8 @@ st.markdown("---")
 for idx, msg in enumerate(messages):
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
-        if msg["role"] == "assistant":
-            copy_column, _ = st.columns([1.2, 8.8])
-            with copy_column:
-                copy_button(msg["content"], tooltip="Copy this answer")
+        if msg["role"] == "assistant" and not msg.get("document_event"):
+            copy_button(msg["content"], tooltip="Copy this answer", width="40px")
 
         if msg.get("document_event"):
             doc_type = msg.get("document_type")
