@@ -9,6 +9,10 @@ from snowflake.snowpark import Session
 import requests
 from typing import Any, Dict, List, Optional
 import re
+import json
+import uuid
+from docx import Document
+from docx.shared import Pt
 import yaml
 
 # ===================================================================
@@ -3958,6 +3962,77 @@ def render_chatbot_dataframe(df: pd.DataFrame, key_prefix: str):
 
 
 # ===================================================================
+# VOICE INPUT AND CHAT DOWNLOAD
+# ===================================================================
+VOICE_STAGE = f'"{DATABASE}"."{SCHEMA}"."DILYTICS_VOICE_STAGE"'
+
+
+def transcribe_voice(audio) -> str:
+    """Upload a recording to a Snowflake stage and return the spoken text."""
+    session.sql(
+        f"CREATE STAGE IF NOT EXISTS {VOICE_STAGE} "
+        "ENCRYPTION = (TYPE = 'SNOWFLAKE_SSE')"
+    ).collect()
+    file_name = f"voice_{uuid.uuid4().hex}.wav"
+    stage = "@" + VOICE_STAGE
+    session.file.put_stream(
+        io.BytesIO(audio.getvalue()),
+        f"{stage}/{file_name}",
+        auto_compress=False,
+        overwrite=True,
+    )
+    try:
+        row = session.sql(
+            "SELECT AI_TRANSCRIBE(TO_FILE("
+            f"{_snowflake_sql_literal(stage)}, {_snowflake_sql_literal(file_name)}))"
+        ).collect()[0]
+        return (json.loads(row[0]).get("text") or "").strip()
+    finally:
+        # Recordings are not kept after transcription.
+        session.sql(f"REMOVE {stage}/{file_name}").collect()
+
+
+def build_chat_document(chats) -> bytes:
+    """Return the given conversations as a Word (.docx) file."""
+    def clean(value) -> str:
+        # Word files cannot contain control characters.
+        return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value))
+
+    doc = Document()
+    doc.add_heading("Retail Sales Chat History", 0)
+    doc.add_paragraph(f"Downloaded on {datetime.now():%d %b %Y, %H:%M} (server time)")
+
+    for chat in chats:
+        if not chat["messages"]:
+            continue
+        doc.add_heading(clean(chat["title"]), 1)
+        for msg in chat["messages"]:
+            doc.add_heading("Question" if msg["role"] == "user" else "Answer", 2)
+            doc.add_paragraph(clean(msg["content"]).replace("**", "").replace("`", ""))
+            if msg.get("sql"):
+                doc.add_heading("Generated SQL", 3)
+                run = doc.add_paragraph().add_run(clean(msg["sql"]))
+                run.font.name = "Consolas"
+                run.font.size = Pt(9)
+            df = msg.get("data")
+            if df is not None and not df.empty:
+                shown = df.head(200)
+                table = doc.add_table(rows=1, cols=len(shown.columns))
+                table.style = "Light Grid Accent 1"
+                for cell, name in zip(table.rows[0].cells, shown.columns):
+                    cell.text = clean(name)
+                for values in shown.itertuples(index=False):
+                    for cell, value in zip(table.add_row().cells, values):
+                        cell.text = clean(value)
+                if len(df) > len(shown):
+                    doc.add_paragraph(f"Showing the first {len(shown)} of {len(df)} rows.")
+
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
+# ===================================================================
 # 5. SIDEBAR
 # ===================================================================
 with st.sidebar:
@@ -4062,6 +4137,23 @@ with st.sidebar:
                     st.rerun()
 
     st.markdown('<div class="dly-sidebar-divider"></div>', unsafe_allow_html=True)
+
+    # Download conversations as Word documents.
+    all_chats = list(st.session_state.chat_sessions.values())
+    current_chat = st.session_state.chat_sessions[st.session_state.current_session_id]
+    for label, chats, name, key in [
+        ("⬇  Download this chat", [current_chat], "retail_sales_chat.docx", "download_chat"),
+        ("⬇  Download all chats", all_chats, "retail_sales_all_chats.docx", "download_all_chats"),
+    ]:
+        st.download_button(
+            label,
+            data=lambda chats=chats: build_chat_document(chats),
+            file_name=name,
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            use_container_width=True,
+            disabled=not any(chat["messages"] for chat in chats),
+            key=key,
+        )
 
     # Reset only the current conversation.
     if st.button(
@@ -4303,12 +4395,21 @@ else:
     answer_source = "Snowflake Data"
 # 9. CHAT INPUT
 # ===================================================================
-user_prompt = (
-    st.chat_input(
-        "Ask me anything about retail sales, customers, payments, returns, or uploaded documents..."
-    )
-    or quick_prompt
+chat_value = st.chat_input(
+    "Type or speak your question about retail sales...",
+    accept_audio=True,
 )
+user_prompt = quick_prompt
+if chat_value:
+    user_prompt = chat_value.text.strip()
+    if not user_prompt and chat_value.audio:
+        try:
+            with st.spinner("Converting your voice to text..."):
+                user_prompt = transcribe_voice(chat_value.audio)
+            if not user_prompt:
+                st.warning("No speech was detected. Please record again.")
+        except Exception as e:
+            st.error(f"Voice input failed: {e}")
 
 
 # ===================================================================
