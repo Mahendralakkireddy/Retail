@@ -16,7 +16,7 @@ import yaml
 # ===================================================================
 HOST = "PANNVCG-HOB35010.snowflakecomputing.com"
 ACCOUNT = "PANNVCG-HOB35010"
-DATABASE = "INVENTORY_DEV"
+DATABASE = "DBT_ANSHUL"
 SCHEMA = "GOLD"
 WAREHOUSE = "COMPUTE_WH"
 ROLE = "ACCOUNTADMIN"
