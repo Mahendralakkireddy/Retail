@@ -9,8 +9,6 @@ from snowflake.snowpark import Session
 import requests
 from typing import Any, Dict, List, Optional
 import re
-import json
-import uuid
 from docx import Document
 from docx.shared import Pt
 import yaml
@@ -3964,32 +3962,19 @@ def render_chatbot_dataframe(df: pd.DataFrame, key_prefix: str):
 # ===================================================================
 # VOICE INPUT AND CHAT DOWNLOAD
 # ===================================================================
-VOICE_STAGE = f'"{DATABASE}"."{SCHEMA}"."DILYTICS_VOICE_STAGE"'
+@st.cache_resource(show_spinner=False)
+def _speech_model():
+    """Load the speech-to-text model once. It runs inside this app, not in Snowflake."""
+    from faster_whisper import WhisperModel
+    return WhisperModel("base.en", device="cpu", compute_type="int8")
 
 
 def transcribe_voice(audio) -> str:
-    """Upload a recording to a Snowflake stage and return the spoken text."""
-    session.sql(
-        f"CREATE STAGE IF NOT EXISTS {VOICE_STAGE} "
-        "ENCRYPTION = (TYPE = 'SNOWFLAKE_SSE')"
-    ).collect()
-    file_name = f"voice_{uuid.uuid4().hex}.wav"
-    stage = "@" + VOICE_STAGE
-    session.file.put_stream(
-        io.BytesIO(audio.getvalue()),
-        f"{stage}/{file_name}",
-        auto_compress=False,
-        overwrite=True,
+    """Return the English words spoken in a recording."""
+    segments, _ = _speech_model().transcribe(
+        io.BytesIO(audio.getvalue()), beam_size=5, vad_filter=True
     )
-    try:
-        row = session.sql(
-            "SELECT AI_TRANSCRIBE(TO_FILE("
-            f"{_snowflake_sql_literal(stage)}, {_snowflake_sql_literal(file_name)}))"
-        ).collect()[0]
-        return (json.loads(row[0]).get("text") or "").strip()
-    finally:
-        # Recordings are not kept after transcription.
-        session.sql(f"REMOVE {stage}/{file_name}").collect()
+    return " ".join(segment.text.strip() for segment in segments).strip()
 
 
 def build_chat_document(chats) -> bytes:
