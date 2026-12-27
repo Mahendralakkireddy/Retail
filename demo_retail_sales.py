@@ -4382,6 +4382,34 @@ for idx, msg in enumerate(messages):
         if msg["role"] == "assistant" and not msg.get("document_event"):
             copy_button(msg["content"], tooltip="Copy this answer", width="40px")
 
+        if msg["role"] == "user":
+            question_id = f"{current_id}_{idx}"
+            if st.session_state.get("editing_question") == question_id:
+                edited = st.text_area(
+                    "Edit your question",
+                    value=msg["content"],
+                    key=f"edit_text_{question_id}",
+                )
+                ask_column, cancel_column, _ = st.columns([2, 2, 6])
+                with ask_column:
+                    if st.button("Ask again", key=f"edit_ask_{question_id}", type="primary"):
+                        if edited.strip():
+                            st.session_state.edited_prompt = edited.strip()
+                            st.session_state.editing_question = None
+                            st.rerun()
+                with cancel_column:
+                    if st.button("Cancel", key=f"edit_cancel_{question_id}"):
+                        st.session_state.editing_question = None
+                        st.rerun()
+            else:
+                copy_column, edit_column, _ = st.columns([1, 1, 8])
+                with copy_column:
+                    copy_button(msg["content"], tooltip="Copy this question", width="40px")
+                with edit_column:
+                    if st.button("✏️", key=f"edit_{question_id}", help="Edit this question"):
+                        st.session_state.editing_question = question_id
+                        st.rerun()
+
         if msg.get("document_event"):
             doc_type = msg.get("document_type")
             doc_name = msg.get("document_name")
@@ -4474,7 +4502,7 @@ chat_value = st.chat_input(
     "Type or speak your question about retail sales...",
     accept_audio=True,
 )
-user_prompt = quick_prompt
+user_prompt = st.session_state.pop("edited_prompt", None) or quick_prompt
 if chat_value:
     user_prompt = chat_value.text.strip()
     if not user_prompt and chat_value.audio:
