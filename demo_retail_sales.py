@@ -34,7 +34,7 @@ HIDE_DATE_OUTPUT_INSTRUCTION = (
 # Retail Sales semantic-model YAML file on a Snowflake stage.
 # TODO: replace with the real stage path before deploying.
 RETAIL_SALES_YAML_STAGE_PATH = (
-    '@"<DATABASE>"."<SCHEMA>"."<STAGE>"/<retail_sales_model>.yaml'
+    '@"DBT_ANSHUL"."GOLD"."RETAIL_SEMANTIC_MODEL"/RETAIL_SALES_FINAL.yaml'
 )
 
 ANALYST_ENDPOINT = f"https://{HOST}/api/v2/cortex/analyst/message"
