@@ -971,9 +971,9 @@ def extract_analyst_response(data: Dict[str, Any]) -> Dict[str, Any]:
 # PDF/Word document Q&A uses the current AI_COMPLETE document capability.
 # Excel/CSV continues to use the existing Cortex Analyst path unchanged.
 DOCUMENT_AI_MODEL = "claude-sonnet-4-6"
-DOCUMENT_STAGE_DB = "INVENTORY_DW_DEMO"
+DOCUMENT_STAGE_DB = "DBT_ANSHUL"
 DOCUMENT_STAGE_SCHEMA = "GOLD"
-DOCUMENT_STAGE_NAME = "DILYTICS_DOCUMENT_STAGE"
+DOCUMENT_STAGE_NAME = "DOCUMENT_UPLOADS"
 
 if "uploaded_document" not in st.session_state:
     st.session_state.uploaded_document = None
