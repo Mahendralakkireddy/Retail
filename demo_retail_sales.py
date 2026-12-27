@@ -9,6 +9,7 @@ from snowflake.snowpark import Session
 import requests
 from typing import Any, Dict, List, Optional
 import re
+import json
 from docx import Document
 from docx.shared import Pt
 import yaml
@@ -3890,6 +3891,46 @@ def display_chart_tab(df: pd.DataFrame, key_prefix: str = ""):
         st.info(f"Chart could not be rendered: {e}")
 
 
+def copy_button(text: str, label: str = "📋", tooltip: str = "Copy"):
+    """Show a button that copies text to the user's clipboard."""
+    # Escape "<" so that data can never close the script tag.
+    payload = json.dumps(str(text)).replace("<", "\\u003c")
+    st.iframe(
+        f"""
+        <body style="margin:0">
+        <button id="copy" title="{tooltip}" style="width:100%;height:38px;cursor:pointer;
+            background:#fff;border:1px solid #d6d9df;border-radius:8px;
+            font:14px sans-serif;color:#31333f">{label}</button>
+        <script>
+        const button = document.getElementById("copy");
+        const text = {payload};
+        function fallback() {{
+            const box = document.createElement("textarea");
+            box.value = text;
+            document.body.appendChild(box);
+            box.select();
+            const ok = document.execCommand("copy");
+            box.remove();
+            return ok;
+        }}
+        function done(ok) {{
+            button.textContent = ok ? "✅" : "❌";
+            setTimeout(() => button.textContent = "{label}", 1500);
+        }}
+        button.onclick = () => {{
+            if (navigator.clipboard) {{
+                navigator.clipboard.writeText(text).then(() => done(true), () => done(fallback()));
+            }} else {{
+                done(fallback());
+            }}
+        }};
+        </script>
+        </body>
+        """,
+        height=40,
+    )
+
+
 def render_chatbot_dataframe(df: pd.DataFrame, key_prefix: str):
     """
     Render chatbot result data with search/download controls.
@@ -3901,7 +3942,7 @@ def render_chatbot_dataframe(df: pd.DataFrame, key_prefix: str):
 
     work_df = df.copy()
 
-    toolbar_left, toolbar_download, toolbar_reset = st.columns([8, 1.2, 1.2])
+    toolbar_left, toolbar_copy, toolbar_download, toolbar_reset = st.columns([7, 1.2, 1.2, 1.2])
 
     with toolbar_left:
         search_text = st.text_input(
@@ -3925,6 +3966,10 @@ def render_chatbot_dataframe(df: pd.DataFrame, key_prefix: str):
     else:
         display_df = work_df
         st.caption(f"{len(work_df):,} rows")
+
+    with toolbar_copy:
+        # Tab-separated text pastes into Excel as rows and columns.
+        copy_button(display_df.to_csv(index=False, sep="\t"), tooltip="Copy the displayed table")
 
     with toolbar_download:
         st.download_button(
@@ -4291,6 +4336,10 @@ st.markdown("---")
 for idx, msg in enumerate(messages):
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
+        if msg["role"] == "assistant":
+            copy_column, _ = st.columns([1.2, 8.8])
+            with copy_column:
+                copy_button(msg["content"], tooltip="Copy this answer")
 
         if msg.get("document_event"):
             doc_type = msg.get("document_type")
