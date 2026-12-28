@@ -4450,22 +4450,31 @@ st.markdown("---")
 # Document uploaded -> Question 11 -> Answer 11.
 for idx, msg in enumerate(messages):
     with st.chat_message(msg["role"]):
-        st.markdown(msg["content"])
-        if msg["role"] == "assistant" and not msg.get("document_event"):
-            copy_button(msg["content"], tooltip="Copy this answer")
-
-        if msg["role"] == "user":
-            with st.container(horizontal=True, gap="small"):
-                copy_button(msg["content"], tooltip="Copy this question")
-                st.button(
-                    "",
-                    icon=":material/edit:",
-                    type="tertiary",
-                    key=f"edit_{current_id}_{idx}",
-                    help="Edit this question",
-                    on_click=start_edit,
-                    args=(current_id, idx, msg["content"]),
+        if msg.get("document_event"):
+            st.markdown(msg["content"])
+        else:
+            # Text on the left, small icons on the right.
+            is_question = msg["role"] == "user"
+            with st.container(
+                horizontal=True,
+                vertical_alignment="center" if is_question else "bottom",
+                gap="small",
+            ):
+                st.markdown(msg["content"], width="stretch")
+                copy_button(
+                    msg["content"],
+                    tooltip="Copy this question" if is_question else "Copy this answer",
                 )
+                if is_question:
+                    st.button(
+                        "",
+                        icon=":material/edit:",
+                        type="tertiary",
+                        key=f"edit_{current_id}_{idx}",
+                        help="Edit this question",
+                        on_click=start_edit,
+                        args=(current_id, idx, msg["content"]),
+                    )
 
         if msg.get("document_event"):
             doc_type = msg.get("document_type")
